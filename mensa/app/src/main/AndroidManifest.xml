@@ -30,6 +30,20 @@
             </intent-filter>
         </activity>
 
+        <!-- Icona "Mensa" nel menu app di Android Auto (Car App Library) -->
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
+
+        <service
+            android:name=".MensaCarService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.IOT" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".MenuReceiver"
             android:exported="false" />

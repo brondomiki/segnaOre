@@ -112,7 +112,7 @@ object Scelta {
         return scelti
     }
 
-    private val CATEGORIE = linkedMapOf(
+    val CATEGORIE = linkedMapOf(
         "Primo" to "Primi", "Secondo" to "Secondi", "Contorno" to "Contorni", "PiattoUnico" to "Piatto unico"
     )
 
