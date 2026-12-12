@@ -107,6 +107,17 @@ class MensaTest {
         assertEquals("4", p["IdDieta"])
     }
 
+    @Test fun profiloDalPortale() {
+        val ric = """<input type="hidden" name="ctl00${'$'}cphCorpo${'$'}hSingoloUtente" id="cphCorpo_hSingoloUtente" value="S" />
+            <input type="hidden" name="ctl00${'$'}cphCorpo${'$'}hIdUtente" id="cphCorpo_hIdUtente" value="1234" />
+            <script>aSelezioni['IdCliente'] = -1; aSelezioni['IdUtente'] = -1; data: "{'IdUtente':'" + aSelezioni.IdUtente + "'}"</script>"""
+        val p = ProfiloParser.leggi(ric)
+        assertEquals("1234", p["IdUtente"])
+        assertEquals(null, p["IdCliente"])
+        val v = ProfiloParser.daVerificaUtente("""{"DataRicerca":"2026-12-14T00:00:00","IdClasse":77,"IdCliente":256,"IdDestinazione":542,"IdDieta":4,"IdServizio":0,"IdTipologia":9,"IdUtente":1234}""")
+        assertEquals(mapOf("IdCliente" to "256", "IdDestinazione" to "542", "IdClasse" to "77", "IdUtente" to "1234", "IdTipologia" to "9", "IdDieta" to "4"), v)
+    }
+
     @Test fun profiloAssente() {
         assertEquals(null, ProfiloParser.leggi("<html><input id='txtIdUtente' value='0'></html>")["IdUtente"])
     }

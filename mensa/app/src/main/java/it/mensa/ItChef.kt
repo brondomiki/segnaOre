@@ -38,14 +38,24 @@ object ProfiloParser {
         return out
     }
 
+    /** Risposta di VerificaUtenteValido: {"IdCliente":256,"IdClasse":211,"IdUtente":5139,…} */
+    fun daVerificaUtente(json: String): Map<String, String> {
+        val o = org.json.JSONObject(json)
+        val out = LinkedHashMap<String, String>()
+        for (k in ItChef.CHIAVI_PROFILO) {
+            numero(o.opt(k)?.toString())?.let { out[k] = it }
+        }
+        return out
+    }
+
     private fun numero(s: String?) = s?.trim()?.takeIf { it.matches(Regex("\\d+")) && it != "0" }
 
     private fun valore(html: String, k: String): String? {
-        // 1) campo nascosto o di testo: id/name che finisce con txtIdUtente, hfIdUtente, IdUtente…
+        // 1) campo nascosto o di testo: id/name che finisce con hIdUtente (quello vero del portale), txtIdUtente…
         Regex("""<input\b[^>]*>""", RegexOption.IGNORE_CASE).findAll(html).forEach { m ->
             val id = MenuParser.attr(m.value, "id") ?: MenuParser.attr(m.value, "name") ?: return@forEach
             val nome = id.substringAfterLast('$').substringAfterLast('_')
-            if (nome.equals("txt$k", true) || nome.equals("hf$k", true) || nome.equals("hid$k", true) || nome.equals(k, true)) {
+            if (nome.equals("h$k", true) || nome.equals("txt$k", true) || nome.equals("hf$k", true) || nome.equals("hid$k", true) || nome.equals(k, true)) {
                 numero(MenuParser.attr(m.value, "value"))?.let { return it }
             }
         }
@@ -233,10 +243,13 @@ class ItChef(private val user: String, private val pass: String) {
         if (ricerca.body.contains("lgLogin\$Password")) throw ItChefException("Sessione ITChef scaduta")
         val sessione = MenuParser.inputValueById(ricerca.body, "cphCorpo_txtCodiceSessione")
             ?: MenuParser.formInputs(ricerca.body)["ctl00\$cphCorpo\$txtCodiceSessione"] ?: ""
-        val trovati = ProfiloParser.leggi(ricerca.body)
-        if (trovati["IdUtente"] == null) {
-            throw ItChefException("Non riesco a leggere il tuo profilo ITChef: prova a entrare dal sito e poi riprova")
-        }
+        val dataIso = "${data}T00:00:00"
+        val trovati = LinkedHashMap(ProfiloParser.leggi(ricerca.body))
+        val idUtente = trovati["IdUtente"]
+            ?: throw ItChefException("Non riesco a leggere il tuo profilo ITChef: prova a entrare dal sito e poi riprova")
+        // Il portale stesso chiede a questo servizio cliente, mensa, classe, tipologia e dieta dell'utente.
+        verificaUtente(idUtente, dataIso).forEach { (k, v) -> trovati[k] = v }
+        if (trovati["IdUtente"] != idUtente) throw ItChefException("Profilo ITChef non coerente, riprova più tardi")
         val ids = LinkedHashMap<String, String>()
         for (k in CHIAVI_PROFILO) {
             val v = trovati[k] ?: RISERVA[k]
@@ -244,7 +257,6 @@ class ItChef(private val user: String, private val pass: String) {
             ids[k] = v
         }
         profilo = ids
-        val dataIso = "${data}T00:00:00"
         val params = LinkedHashMap<String, String>(ids).apply {
             put("TipoOperazione", "Modifica")
             put("TipoGestione", "Prenotazione")
@@ -278,6 +290,24 @@ class ItChef(private val user: String, private val pass: String) {
             "sFestivitaPrenotabile" to vOr("txtFestivitaPrenotabile", "S")
         )
         return Menu(data, MenuParser.parsePiatti(html), vOr("txtNomeUtente", user), info)
+    }
+
+    /** Chiede al portale gli ID collegati all'utente (come fa la pagina di ricerca). */
+    private fun verificaUtente(idUtente: String, dataIso: String): Map<String, String> {
+        val info = org.json.JSONObject()
+            .put("DataRicerca", dataIso)
+            .put("IdCliente", 0).put("IdDestinazione", 0).put("IdClasse", 0)
+            .put("IdUtente", idUtente.toLong())
+            .put("IdTipologia", 0).put("IdDieta", 0).put("IdServizio", 0)
+            .put("FestivitaPrenotabile", "S")
+            .put("UtenteDisattivoPrenotabile", "N")
+        val body = org.json.JSONObject().put("sInformazioni", info.toString())
+        return try {
+            val r = request("portale/prenotazioni/ITChefWS.asmx/VerificaUtenteValido", "POST", body.toString(), "application/json; charset=utf-8")
+            ProfiloParser.daVerificaUtente(org.json.JSONObject(r.body).getString("d"))
+        } catch (e: Exception) {
+            emptyMap()
+        }
     }
 
     /** Ritorna null se ok, altrimenti il messaggio di errore del portale. */
