@@ -7,17 +7,17 @@ import java.time.LocalDate
 
 class MensaTest {
     private val html = """
-        <label for="8_3_5139_14_2193_Primo" id="lbl8_3_5139_14_2193_Primo" class="tdDescrizione tooltip-f" dpiatto="FUSILLI  AL TONNO E OLIVE" kcal="547"><span></span>&nbsp;FUSILLI</label>
-        <input id='qta8_3_5139_14_2193_Primo' type=hidden value='' class="txtQta" alt='R'>
-        <label id="lbl8_3_5139_14_2113_Primo" dpiatto="FUSILLI ALL&#39; OLIO">x</label>
-        <input id='qta8_3_5139_14_2113_Primo' type=hidden value='' alt='R'>
-        <input type="checkbox" class="txtcursore" id="8_3_5139_15_9_Secondo" name="8_3_5139_15_9_Secondo" checked />
-        <label id="lbl8_3_5139_15_9_Secondo" dpiatto="FETTINA DI TACCHINO AI FERRI">x</label>
-        <input id='qta8_3_5139_15_9_Secondo' type=hidden value='' alt='R'>
-        <label id="lbl8_3_5139_16_117_Contorno" dpiatto="PATATE PREZZEMOLATE">x</label>
-        <input id='qta8_3_5139_16_117_Contorno' type=hidden value='1' alt='R'>
-        <label id="lbl8_3_5139_16_237_Contorno" dpiatto="INSALATA E RADICCHIO (c)">x</label>
-        <input id='qta8_3_5139_16_237_Contorno' type=hidden value='' alt='R'>
+        <label for="8_3_1234_14_2193_Primo" id="lbl8_3_1234_14_2193_Primo" class="tdDescrizione tooltip-f" dpiatto="FUSILLI  AL TONNO E OLIVE" kcal="547"><span></span>&nbsp;FUSILLI</label>
+        <input id='qta8_3_1234_14_2193_Primo' type=hidden value='' class="txtQta" alt='R'>
+        <label id="lbl8_3_1234_14_2113_Primo" dpiatto="FUSILLI ALL&#39; OLIO">x</label>
+        <input id='qta8_3_1234_14_2113_Primo' type=hidden value='' alt='R'>
+        <input type="checkbox" class="txtcursore" id="8_3_1234_15_9_Secondo" name="8_3_1234_15_9_Secondo" checked />
+        <label id="lbl8_3_1234_15_9_Secondo" dpiatto="FETTINA DI TACCHINO AI FERRI">x</label>
+        <input id='qta8_3_1234_15_9_Secondo' type=hidden value='' alt='R'>
+        <label id="lbl8_3_1234_16_117_Contorno" dpiatto="PATATE PREZZEMOLATE">x</label>
+        <input id='qta8_3_1234_16_117_Contorno' type=hidden value='1' alt='R'>
+        <label id="lbl8_3_1234_16_237_Contorno" dpiatto="INSALATA E RADICCHIO (c)">x</label>
+        <input id='qta8_3_1234_16_237_Contorno' type=hidden value='' alt='R'>
         <input name="txtIdGruppoFatturazione" type="text" value="2" id="txtIdGruppoFatturazione" />
         <input name="txtEsistePrenotazione" type="text" value="N" id="txtEsistePrenotazione" value="N" />
     """.trimIndent()
@@ -87,5 +87,27 @@ class MensaTest {
         val t = Scelta.testoMenu(m)
         assertTrue(t.contains("\nPrimi: 1, Fusilli al tonno e olive; 2, Fusilli all' olio."))
         assertTrue(t.contains("Hai già ordinato"))
+    }
+
+    @Test fun profiloDaCampiNascosti() {
+        val p = ProfiloParser.leggi("""
+            <input type="hidden" name="ctl00${'$'}cphCorpo${'$'}txtIdUtente" id="cphCorpo_txtIdUtente" value="1234" />
+            <input type="hidden" id="cphCorpo_txtIdClasse" value="77" />
+            <select id="cphCorpo_cboCliente"><option value="0">--</option><option value="256" selected="selected">CAMST</option></select>
+        """)
+        assertEquals("1234", p["IdUtente"])
+        assertEquals("77", p["IdClasse"])
+        assertEquals("256", p["IdCliente"])
+    }
+
+    @Test fun profiloDalloScript() {
+        val p = ProfiloParser.leggi("""<script>var lIdUtente = 4321; Apri('x.aspx?IdTipologia=9&IdDieta=4');</script>""")
+        assertEquals("4321", p["IdUtente"])
+        assertEquals("9", p["IdTipologia"])
+        assertEquals("4", p["IdDieta"])
+    }
+
+    @Test fun profiloAssente() {
+        assertEquals(null, ProfiloParser.leggi("<html><input id='txtIdUtente' value='0'></html>")["IdUtente"])
     }
 }

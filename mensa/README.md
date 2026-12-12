@@ -34,5 +34,11 @@ Per cambiare l'ordine rispondi di nuovo con altri piatti: la nuova scelta sostit
 | `Mensa.kt` | Sveglia giornaliera, ricevitori, operazioni |
 | `MainActivity.kt` | Impostazioni |
 
+## Per i colleghi
+
+L'app non contiene dati personali: ognuno inserisce il proprio utente e la propria password ITChef.
+Dopo l'accesso l'app legge dal portale gli ID del profilo di chi l'ha fatto (utente, classe, tipologia, dieta),
+quindi menu e ordini sono sempre quelli del proprio account. Se non riesce a leggerli, non ordina niente e lo dice.
+
 La password resta salvata solo sul telefono, nella memoria privata dell'app.
-Gli ID del profilo (cliente 256, mensa 542, utente 5139…) sono in `ItChef.IDS`.
+Gli unici valori fissi sono quelli della mensa, uguali per tutti (`ItChef.RISERVA`), usati solo se il portale non li mostra.
