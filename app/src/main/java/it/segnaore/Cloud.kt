@@ -190,13 +190,15 @@ object Cloud {
         val arr = JSONArray(get.text)
         val remote = (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
+            val (shifts, note) = splitNote(if (o.isNull("note")) null else o.getString("note"))
             SyncRow(
                 LocalDate.parse(o.getString("date")),
                 o.getDouble("hours"),
                 o.getDouble("travel_hours"),
-                if (o.isNull("note")) null else o.getString("note"),
+                note,
                 o.getBoolean("deleted"),
-                o.getLong("updated_ms")
+                o.getLong("updated_ms"),
+                shifts
             )
         }
         HoursRepository.mergeRemote(remote)
@@ -212,7 +214,7 @@ object Cloud {
                         .put("date", d.date.toString())
                         .put("hours", d.hours)
                         .put("travel_hours", d.travel)
-                        .put("note", d.note ?: JSONObject.NULL)
+                        .put("note", joinNote(d.shifts, d.note) ?: JSONObject.NULL)
                         .put("deleted", d.deleted)
                         .put("updated_ms", d.updatedMs)
                 )
@@ -228,6 +230,23 @@ object Cloud {
 
         sp(ctx).edit().putLong("last_sync", System.currentTimeMillis()).apply()
         refreshStatus(ctx, null)
+    }
+
+    // Online gli orari viaggiano dentro la nota, tra parentesi quadre:
+    // "[07:00-12:00, 13:00-19:00] cantiere". Così compaiono anche nel PDF e sul sito.
+    private val shiftsInNote = Regex("^\\[([^\\]]+)]\\s*(.*)$", RegexOption.DOT_MATCHES_ALL)
+
+    fun joinNote(shifts: String?, note: String?): String? = when {
+        shifts == null -> note
+        note.isNullOrBlank() || note == shifts -> "[$shifts]"
+        else -> "[$shifts] $note"
+    }
+
+    fun splitNote(raw: String?): Pair<String?, String?> {
+        val m = raw?.let { shiftsInNote.find(it) } ?: return null to raw
+        val label = m.groupValues[1]
+        if (Shifts.parse(label) == null) return null to raw
+        return label to m.groupValues[2].ifBlank { null }
     }
 
     /** Sincronizza in background senza bloccare (se c'è un account). */

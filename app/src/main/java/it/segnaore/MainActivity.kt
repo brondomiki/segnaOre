@@ -73,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -264,6 +265,8 @@ fun MainScreen(requestNotifications: () -> Unit, requestExactAlarms: () -> Unit)
     val filtered = entries.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
     val fileSuffix = "${from}_$to"
     val todayEntry = entries.firstOrNull { it.date == LocalDate.now() }
+    // ultimi orari usati, per proporli già compilati
+    val lastShifts = entries.firstOrNull { it.shifts != null }?.shifts?.let { Shifts.parse(it) }
     val monthSummary = WorkCalc.summarize(entries.filter { YearMonth.from(it.date) == thisMonth })
 
     val csvLauncher = rememberLauncherForActivityResult(
@@ -305,6 +308,7 @@ fun MainScreen(requestNotifications: () -> Unit, requestExactAlarms: () -> Unit)
                 TodayCard(
                     entry = todayEntry,
                     fullDay = prefs.fullDayHours,
+                    lastShifts = lastShifts,
                     onSaved = { Cloud.syncAsync(context) }
                 )
             }
@@ -386,6 +390,7 @@ fun MainScreen(requestNotifications: () -> Unit, requestExactAlarms: () -> Unit)
             date = date,
             initial = HoursRepository.get(date),
             fullDay = prefs.fullDayHours,
+            lastShifts = lastShifts,
             onDismiss = { editing = null },
             onSaved = { Cloud.syncAsync(context) }
         )
@@ -463,16 +468,118 @@ private fun HeroStat(label: String, value: String) {
     }
 }
 
+// ---------- inserimento ore: totale oppure orari ----------
+
+private fun pauseText(min: Int): String = when {
+    min == 0 -> ""
+    min % 60 == 0 -> (min / 60).toString()
+    else -> "$min min"
+}
+
+/** Stato del modulo "Dalle – alle": una o più fasce orarie e la pausa. */
+class ShiftsState(initial: Shifts?) {
+    val ranges = mutableStateListOf<Pair<Int, Int>>().apply {
+        addAll(initial?.ranges?.map { (it.first % 1440) to (it.second % 1440) } ?: listOf(8 * 60 to 17 * 60))
+    }
+    var pause by mutableStateOf(initial?.let { pauseText(it.pauseMin) } ?: "1")
+
+    fun build(): Shifts? = Shifts.parsePause(pause)?.let { Shifts.of(ranges.toList(), it) }
+}
+
+@Composable
+private fun ModeChips(times: Boolean, onChange: (Boolean) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = !times, onClick = { onChange(false) }, label = { Text("Totale ore") })
+        FilterChip(selected = times, onClick = { onChange(true) }, label = { Text("Dalle – alle 🕒") })
+    }
+}
+
+@Composable
+private fun ShiftsEditor(state: ShiftsState, travelText: String, onTravel: (String) -> Unit) {
+    val context = LocalContext.current
+    fun pick(initial: Int, onPicked: (Int) -> Unit) {
+        val m = ((initial % 1440) + 1440) % 1440
+        TimePickerDialog(context, { _, h, mi -> onPicked(h * 60 + mi) }, m / 60, m % 60, true).show()
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        state.ranges.forEachIndexed { i, (a, b) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("dalle", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(
+                    onClick = { pick(a) { v -> state.ranges[i] = v to state.ranges[i].second } },
+                    contentPadding = PaddingValues(horizontal = 14.dp)
+                ) { Text(Shifts.clock(a), fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                Text("alle", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(
+                    onClick = { pick(b) { v -> state.ranges[i] = state.ranges[i].first to v } },
+                    contentPadding = PaddingValues(horizontal = 14.dp)
+                ) { Text(Shifts.clock(b), fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                if (state.ranges.size > 1) {
+                    IconButton(onClick = { state.ranges.removeAt(i) }) {
+                        Icon(
+                            Icons.Default.Delete, contentDescription = "Togli questa fascia",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+            }
+        }
+        TextButton(onClick = {
+            val start = (state.ranges.lastOrNull()?.second ?: 7 * 60) + 60
+            state.ranges.add(start % 1440 to (start + 240) % 1440)
+        }) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Aggiungi fascia")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = state.pause,
+                onValueChange = { state.pause = it },
+                label = { Text("Pausa (ore)") },
+                placeholder = { Text("es. 1 o 30 min") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = travelText,
+                onValueChange = onTravel,
+                label = { Text("Viaggio 🚗") },
+                placeholder = { Text("0") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(0.8f)
+            )
+        }
+        val sh = state.build()
+        if (sh != null) {
+            Text(
+                "Totale: ${HoursParser.format(sh.hours)}",
+                color = Palette.Ordinary, fontWeight = FontWeight.Bold, fontSize = 18.sp
+            )
+        } else {
+            Text(
+                if (Shifts.parsePause(state.pause) == null) "Pausa non valida" else "Controlla gli orari",
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TodayCard(entry: Entry?, fullDay: Double, onSaved: () -> Unit) {
+fun TodayCard(entry: Entry?, fullDay: Double, lastShifts: Shifts?, onSaved: () -> Unit) {
     var hoursText by remember { mutableStateOf("") }
     var travelText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val initialShifts = entry?.shifts?.let { Shifts.parse(it) } ?: lastShifts
+    var timesMode by remember { mutableStateOf(initialShifts != null) }
+    val shiftsState = remember { ShiftsState(initialShifts) }
     val today = LocalDate.now()
 
-    fun save(hours: Double, travel: Double, note: String?) {
-        HoursRepository.save(today, hours, travel, note)
+    fun save(hours: Double, travel: Double, note: String?, shifts: String? = null) {
+        HoursRepository.save(today, hours, travel, note, shifts)
         hoursText = ""
         travelText = ""
         error = null
@@ -490,47 +597,66 @@ fun TodayCard(entry: Entry?, fullDay: Double, onSaved: () -> Unit) {
                     if (s.holiday > 0) Pill("Festive ${n(s.holiday)}", Palette.Holiday)
                     if (entry.travel > 0) Pill("Viaggio ${n(entry.travel)}", Palette.Travel)
                 }
+                entry.shifts?.let {
+                    Text("🕒 $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = hoursText,
-                    onValueChange = { hoursText = it; error = null },
-                    label = { Text("Ore lavorate") },
-                    placeholder = { Text("es. 8") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = travelText,
-                    onValueChange = { travelText = it; error = null },
-                    label = { Text("Viaggio 🚗") },
-                    placeholder = { Text("0") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(0.8f)
-                )
+            ModeChips(timesMode) { timesMode = it; error = null }
+            if (timesMode) {
+                ShiftsEditor(shiftsState, travelText) { travelText = it; error = null }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hoursText,
+                        onValueChange = { hoursText = it; error = null },
+                        label = { Text("Ore lavorate") },
+                        placeholder = { Text("es. 8 o 7-19 pausa 1") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = travelText,
+                        onValueChange = { travelText = it; error = null },
+                        label = { Text("Viaggio 🚗") },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = {
-                        val h = HoursParser.parse(hoursText, fullDay)
                         val t = parseTravel(travelText, fullDay)
-                        when {
-                            h == null -> error = "Ore non valide"
-                            t == null -> error = "Ore di viaggio non valide"
-                            else -> save(h, t, hoursText)
+                        if (timesMode) {
+                            val sh = shiftsState.build()
+                            when {
+                                sh == null -> error = "Orari o pausa non validi"
+                                t == null -> error = "Ore di viaggio non valide"
+                                else -> save(sh.hours, t, entry?.note?.takeIf { HoursParser.parseFull(it) == null }, sh.label())
+                            }
+                        } else {
+                            val h = HoursParser.parse(hoursText, fullDay)
+                            when {
+                                h == null -> error = "Ore non valide"
+                                t == null -> error = "Ore di viaggio non valide"
+                                else -> save(h, t, hoursText, Shifts.parse(hoursText)?.label())
+                            }
                         }
                     },
                     modifier = Modifier.weight(1f)
                 ) { Text("Salva", fontWeight = FontWeight.Bold) }
-                FilledTonalButton(
-                    onClick = { save(fullDay, entry?.travel ?: 0.0, null) },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Palette.Ordinary.copy(alpha = 0.14f), contentColor = Palette.Ordinary
-                    )
-                ) { Text("${n(fullDay)} ore") }
+                if (!timesMode) {
+                    FilledTonalButton(
+                        onClick = { save(fullDay, entry?.travel ?: 0.0, null) },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Palette.Ordinary.copy(alpha = 0.14f), contentColor = Palette.Ordinary
+                        )
+                    ) { Text("${n(fullDay)} ore") }
+                }
                 FilledTonalButton(
                     onClick = { save(0.0, 0.0, "ferie") },
                     colors = ButtonDefaults.filledTonalButtonColors(
@@ -677,7 +803,15 @@ fun EntryRow(entry: Entry, onClick: () -> Unit, onDelete: () -> Unit) {
                     if (s.holiday > 0) Pill("festive ${n(s.holiday)}", Palette.Holiday)
                     if (entry.travel > 0) Pill("🚗 ${n(entry.travel)}", Palette.Travel)
                 }
-                if (!entry.note.isNullOrBlank()) {
+                if (entry.shifts != null) {
+                    Text(
+                        "🕒 ${entry.shifts}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                }
+                if (!entry.note.isNullOrBlank() && entry.note != entry.shifts) {
                     Text(
                         entry.note,
                         style = MaterialTheme.typography.bodySmall,
@@ -1025,30 +1159,46 @@ private fun Warning(text: String, action: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun EditDialog(date: LocalDate, initial: Entry?, fullDay: Double, onDismiss: () -> Unit, onSaved: () -> Unit) {
+fun EditDialog(
+    date: LocalDate,
+    initial: Entry?,
+    fullDay: Double,
+    lastShifts: Shifts?,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit
+) {
+    val initialShifts = initial?.shifts?.let { Shifts.parse(it) }
     var hoursText by remember { mutableStateOf(initial?.let { n(it.hours) } ?: "") }
     var travelText by remember { mutableStateOf(initial?.travel?.takeIf { it > 0 }?.let { n(it) } ?: "") }
-    var note by remember { mutableStateOf(initial?.note ?: "") }
+    var note by remember { mutableStateOf(initial?.note?.takeIf { it != initial?.shifts } ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
+    var timesMode by remember { mutableStateOf(initialShifts != null || (initial == null && lastShifts != null)) }
+    val shiftsState = remember { ShiftsState(initialShifts ?: lastShifts) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(date.format(rowDateFmt).cap()) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = hoursText,
-                    onValueChange = { hoursText = it; error = null },
-                    label = { Text("Ore lavorate") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp)
-                )
-                OutlinedTextField(
-                    value = travelText,
-                    onValueChange = { travelText = it; error = null },
-                    label = { Text("Ore di viaggio 🚗") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp)
-                )
+                ModeChips(timesMode) { timesMode = it; error = null }
+                if (timesMode) {
+                    ShiftsEditor(shiftsState, travelText) { travelText = it; error = null }
+                } else {
+                    OutlinedTextField(
+                        value = hoursText,
+                        onValueChange = { hoursText = it; error = null },
+                        label = { Text("Ore lavorate") },
+                        placeholder = { Text("es. 8 o 7-12 13-19") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    OutlinedTextField(
+                        value = travelText,
+                        onValueChange = { travelText = it; error = null },
+                        label = { Text("Ore di viaggio 🚗") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -1061,13 +1211,14 @@ fun EditDialog(date: LocalDate, initial: Entry?, fullDay: Double, onDismiss: () 
         },
         confirmButton = {
             Button(onClick = {
-                val h = HoursParser.parse(hoursText, fullDay)
                 val t = parseTravel(travelText, fullDay)
+                val sh = if (timesMode) shiftsState.build() else Shifts.parse(hoursText)
+                val h = if (timesMode) sh?.hours else HoursParser.parse(hoursText, fullDay)
                 when {
-                    h == null -> error = "Ore non valide"
+                    h == null -> error = if (timesMode) "Orari o pausa non validi" else "Ore non valide"
                     t == null -> error = "Ore di viaggio non valide"
                     else -> {
-                        HoursRepository.save(date, h, t, note.ifBlank { null })
+                        HoursRepository.save(date, h, t, note.ifBlank { null }, sh?.label())
                         onSaved()
                         onDismiss()
                     }

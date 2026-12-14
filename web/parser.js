@@ -36,6 +36,9 @@ export function parseHours(input, fullDay = 8) {
   let t = String(input).toLowerCase().replace(/’/g, "'").replace(/[éè]/g, "e").trim();
   if (!t) return null;
   if (ZERO_WORDS.some((z) => new RegExp(`\\b${z}\\b`).test(t))) return 0;
+  const sh = parseShifts(t);
+  if (sh) return sh.hours;
+  if (RANGE_RE().test(t)) return null; // orari scritti ma non validi
   if (/\bmezza giornata\b/.test(t)) return fullDay / 2;
   if (/\bgiornata (intera|piena|completa)\b/.test(t) || /\btutto il giorno\b/.test(t)) return fullDay;
 
@@ -67,22 +70,135 @@ export function parseHours(input, fullDay = 8) {
   return valid(h);
 }
 
+// ---------- orari: "7-19 pausa 1", "dalle 7 alle 12 e dalle 13 alle 19" ----------
+
+const HOUR_WORDS_RE = "mezzogiorno|mezzanotte|ventiquattro|ventitre|ventidue|ventuno|venti|diciannove|diciotto|diciassette|sedici|quindici|quattordici|tredici|dodici|undici|dieci|nove|otto|sette|sei|cinque|quattro|tre|due|una|uno|un";
+const MIN_WORDS = { mezza: 30, mezzo: 30, "un quarto": 15, "tre quarti": 45, quindici: 15, trenta: 30, quarantacinque: 45 };
+const TIME_SRC = `(\\d{1,2}(?:[:.,]\\d{2})?|\\b(?:${HOUR_WORDS_RE})\\b)(?:\\s+e\\s+(mezza|mezzo|un quarto|tre quarti|quindici|trenta|quarantacinque)\\b)?`;
+const RANGE_RE = () => new RegExp(
+  `(?:\\bdalle\\s+|\\bdall'\\s*|\\bda\\s+)?${TIME_SRC}\\s*(?:-|–|—|\\bfino\\s+alle\\b|\\balle\\b|\\ball'|\\ba\\b)\\s*${TIME_SRC}`, "g");
+const PAUSE_RE = /\b(pausa|pause|pranzo|break)\b/;
+
+function timeMin(h, m) {
+  let hh, mm = 0;
+  if (/^\d/.test(h)) {
+    const p = h.split(/[:.,]/);
+    hh = Number(p[0]);
+    if (p[1]) mm = Number(p[1]);
+  } else if (h === "mezzogiorno") hh = 12;
+  else if (h === "mezzanotte") hh = 24;
+  else hh = NUMBER_WORDS[h];
+  if (m) mm = MIN_WORDS[m];
+  if (hh === undefined || hh > 24 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function pad(n) { return String(n).padStart(2, "0"); }
+function clock(min) { const m = ((min % 1440) + 1440) % 1440; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; }
+
+/** Etichetta leggibile, es. "07:00-12:00, 13:00-19:00" o "07:00-19:00, pausa 1 h". */
+export function shiftsLabel(ranges, pauseMin) {
+  const parts = ranges.map(([a, b]) => `${clock(a)}-${clock(b)}`);
+  if (pauseMin > 0) parts.push(pauseMin % 60 === 0 ? `pausa ${pauseMin / 60} h` : `pausa ${pauseMin} min`);
+  return parts.join(", ");
+}
+
+/** Ore nette da fasce orarie [inizio, fine] in minuti, meno la pausa. */
+export function shiftsHours(ranges, pauseMin) {
+  const tot = ranges.reduce((s, [a, b]) => s + (b - a), 0) - pauseMin;
+  return Math.round((tot / 60) * 100) / 100;
+}
+
+/** Ordina gli orari: fine prima dell'inizio = pomeriggio (8-5) o turno di notte (22-6). */
+export function normalizeRange(start, end, prevEnd = null) {
+  if (prevEnd !== null && start < prevEnd && start + 720 >= prevEnd) start += 720;
+  if (start >= 1440) start -= 1440;
+  if (end <= start) end = end < 720 && end + 720 > start ? end + 720 : end + 1440;
+  return [start, end];
+}
+
+function pauseMinutes(seg) {
+  const s = seg.trim();
+  if (!/\d|\b(un|una|uno|due|tre|mezz|quarto|quarti|mezza)\b/.test(s)) return null;
+  const raw = s.match(/\d+/);
+  const h = parseHours(s);
+  if (h !== null && h <= 4) return Math.round(h * 60);
+  if (raw && Number(raw[0]) >= 5 && Number(raw[0]) <= 240) return Number(raw[0]);
+  return null;
+}
+
+/** Pausa scritta nel campo apposito: vuoto = 0, "1" = 1 ora, "30" = 30 minuti. Minuti o null. */
+export function parsePause(text) {
+  const t = String(text ?? "").toLowerCase().replace(/’/g, "'").trim();
+  if (!t) return 0;
+  return pauseMinutes(t);
+}
+
+/** Orari dalle fasce scelte nei campi ora (ognuna dopo la precedente). */
+export function shiftsFrom(raw, pauseMin) {
+  const ranges = [];
+  for (const [a, b] of raw) ranges.push(normalizeRange(a, b, ranges.length ? ranges[ranges.length - 1][1] : null));
+  const hours = shiftsHours(ranges, pauseMin);
+  if (!ranges.length || !(hours > 0) || hours > 24) return null;
+  return { hours, ranges, pause: pauseMin, label: shiftsLabel(ranges, pauseMin) };
+}
+
+/**
+ * Riconosce uno o più intervalli orari con pausa facoltativa.
+ * @returns {{hours:number, ranges:number[][], pause:number, label:string}|null}
+ */
+export function parseShifts(input) {
+  const t = String(input).toLowerCase().replace(/’/g, "'").replace(/[éè]/g, "e").trim();
+  const ranges = [];
+  let rest = "";
+  let last = 0;
+  for (const m of t.matchAll(RANGE_RE())) {
+    const a = timeMin(m[1], m[2]);
+    const b = timeMin(m[3], m[4]);
+    if (a === null || b === null) return null;
+    ranges.push(normalizeRange(a === 1440 ? 0 : a, b, ranges.length ? ranges[ranges.length - 1][1] : null));
+    rest += t.slice(last, m.index) + " | ";
+    last = m.index + m[0].length;
+  }
+  if (!ranges.length) return null;
+  rest += t.slice(last);
+
+  let pause = 0;
+  const pm = PAUSE_RE.exec(rest);
+  if (pm) {
+    const after = rest.slice(pm.index + pm[0].length).split("|")[0];
+    const before = rest.slice(0, pm.index).split("|").pop();
+    pause = pauseMinutes(after.replace(/^\s*(pranzo|di|da|:)\s*/g, "")) ?? pauseMinutes(before);
+    if (pause === null) return null;
+  }
+  const hours = shiftsHours(ranges, pause);
+  if (!(hours > 0) || hours > 24) return null;
+  return { hours, ranges, pause, label: shiftsLabel(ranges, pause) };
+}
+
 const TRAVEL = /\b(viaggio|viaggi|trasferta|trasferte|guida)\b/;
 const CONNECTOR = /,|\s+(e|più|piu|poi|piu')\s+/g;
 const NUMBER_START = /\b(\d+|zero|un|uno|una|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|venti)\b/g;
 
-/** "otto e due di viaggio" -> { hours: 8, travel: 2 } */
+/** "otto e due di viaggio" -> { hours: 8, travel: 2, shifts: null } */
 export function parseFull(input, fullDay = 8) {
+  const r = parseFullRaw(input, fullDay);
+  if (!r) return null;
+  const sh = r.work ? parseShifts(r.work) : null;
+  return { hours: r.hours, travel: r.travel, shifts: sh ? sh.label : null };
+}
+
+function parseFullRaw(input, fullDay) {
   const t = String(input).toLowerCase().trim();
   const m = TRAVEL.exec(t);
   if (!m) {
     const h = parseHours(input, fullDay);
-    return h === null ? null : { hours: h, travel: null };
+    return h === null ? null : { hours: h, travel: null, work: String(input) };
   }
   const before = t.slice(0, m.index).trim();
   const after = t.slice(m.index + m[0].length).trim();
   const ta = after ? parseHours(after, fullDay) : null;
-  if (ta !== null) return { hours: parseHours(before, fullDay), travel: ta };
+  if (ta !== null) return { hours: parseHours(before, fullDay), travel: ta, work: before };
 
   const conn = [...before.matchAll(CONNECTOR)];
   const splits = [];
@@ -93,7 +209,7 @@ export function parseFull(input, fullDay = 8) {
   for (const [e, s] of splits) {
     const w = parseHours(before.slice(0, e), fullDay);
     const tr = parseHours(before.slice(s), fullDay);
-    if (w !== null && tr !== null) return { hours: w, travel: tr };
+    if (w !== null && tr !== null) return { hours: w, travel: tr, work: before.slice(0, e) };
   }
   const tr = parseHours(before, fullDay);
   return tr === null ? null : { hours: null, travel: tr };

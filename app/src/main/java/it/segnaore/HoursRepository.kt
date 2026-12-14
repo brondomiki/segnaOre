@@ -11,7 +11,14 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-data class Entry(val date: LocalDate, val hours: Double, val travel: Double, val note: String?)
+data class Entry(
+    val date: LocalDate,
+    val hours: Double,
+    val travel: Double,
+    val note: String?,
+    /** Orari, es. "07:00-12:00, 13:00-19:00" (null se sono state scritte solo le ore). */
+    val shifts: String? = null
+)
 
 /** Riga completa, usata per la sincronizzazione. */
 data class SyncRow(
@@ -20,11 +27,12 @@ data class SyncRow(
     val travel: Double,
     val note: String?,
     val deleted: Boolean,
-    val updatedMs: Long
+    val updatedMs: Long,
+    val shifts: String? = null
 )
 
 private class HoursDb(context: Context) :
-    SQLiteOpenHelper(context, "segnaore.db", null, 2) {
+    SQLiteOpenHelper(context, "segnaore.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE entries (" +
@@ -34,7 +42,8 @@ private class HoursDb(context: Context) :
                 "note TEXT, " +
                 "updated_at INTEGER NOT NULL, " +
                 "dirty INTEGER NOT NULL DEFAULT 1, " +
-                "deleted INTEGER NOT NULL DEFAULT 0)"
+                "deleted INTEGER NOT NULL DEFAULT 0, " +
+                "shifts TEXT)"
         )
     }
 
@@ -43,6 +52,9 @@ private class HoursDb(context: Context) :
             db.execSQL("ALTER TABLE entries ADD COLUMN travel REAL NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE entries ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1")
             db.execSQL("ALTER TABLE entries ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE entries ADD COLUMN shifts TEXT")
         }
     }
 }
@@ -60,8 +72,9 @@ object HoursRepository {
     }
 
     @Synchronized
-    fun save(date: LocalDate, hours: Double, travel: Double, note: String?) {
+    fun save(date: LocalDate, hours: Double, travel: Double, note: String?, shifts: String? = null) {
         val cv = ContentValues().apply {
+            put("shifts", shifts)
             put("date", date.toString())
             put("hours", hours)
             put("travel", travel)
@@ -124,6 +137,7 @@ object HoursRepository {
                         put("updated_at", r.updatedMs)
                         put("dirty", 0)
                         put("deleted", if (r.deleted) 1 else 0)
+                        put("shifts", r.shifts)
                     }
                     w.insertWithOnConflict("entries", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
                 }
@@ -138,7 +152,7 @@ object HoursRepository {
     private fun query(where: String?): List<SyncRow> {
         val list = mutableListOf<SyncRow>()
         db.readableDatabase.rawQuery(
-            "SELECT date, hours, travel, note, deleted, updated_at FROM entries" +
+            "SELECT date, hours, travel, note, deleted, updated_at, shifts FROM entries" +
                 (if (where != null) " WHERE $where" else ""),
             null
         ).use { c ->
@@ -149,7 +163,8 @@ object HoursRepository {
                     c.getDouble(2),
                     if (c.isNull(3)) null else c.getString(3),
                     c.getInt(4) == 1,
-                    c.getLong(5)
+                    c.getLong(5),
+                    if (c.isNull(6)) null else c.getString(6)
                 )
             }
         }
@@ -159,7 +174,7 @@ object HoursRepository {
     private fun reload() {
         _entries.value = query("deleted = 0")
             .sortedByDescending { it.date }
-            .map { Entry(it.date, it.hours, it.travel, it.note) }
+            .map { Entry(it.date, it.hours, it.travel, it.note, it.shifts) }
     }
 
     // ---------- export ----------
@@ -167,13 +182,13 @@ object HoursRepository {
     private val dayFmt = DateTimeFormatter.ofPattern("EEE", Locale.ITALIAN)
 
     fun toCsv(list: List<Entry>): String = buildString {
-        appendLine("data;giorno;ore lavorate;ordinarie;straordinarie;festive;viaggio;nota")
+        appendLine("data;giorno;orari;ore lavorate;ordinarie;straordinarie;festive;viaggio;nota")
         list.sortedBy { it.date }.forEach { e ->
             val s = WorkCalc.split(e.date, e.hours)
             val note = (e.note ?: "").replace(";", ",").replace("\n", " ")
             appendLine(
                 listOf(
-                    e.date.toString(), e.date.format(dayFmt),
+                    e.date.toString(), e.date.format(dayFmt), e.shifts ?: "",
                     HoursParser.formatNumber(e.hours), HoursParser.formatNumber(s.ordinary),
                     HoursParser.formatNumber(s.overtime), HoursParser.formatNumber(s.holiday),
                     HoursParser.formatNumber(e.travel), note
@@ -183,7 +198,7 @@ object HoursRepository {
         val t = WorkCalc.summarize(list)
         appendLine(
             listOf(
-                "TOTALE", "", HoursParser.formatNumber(t.worked), HoursParser.formatNumber(t.ordinary),
+                "TOTALE", "", "", HoursParser.formatNumber(t.worked), HoursParser.formatNumber(t.ordinary),
                 HoursParser.formatNumber(t.overtime), HoursParser.formatNumber(t.holiday),
                 HoursParser.formatNumber(t.travel), ""
             ).joinToString(";")

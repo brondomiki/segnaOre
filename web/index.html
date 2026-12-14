@@ -50,7 +50,22 @@
       </div>
       <form id="entryForm" class="grid-form">
         <label>Data<input id="fDate" type="date" required /></label>
-        <label>Ore lavorate<input id="fHours" type="text" inputmode="decimal" placeholder="8 / sette e mezza" required /></label>
+        <div class="seg-row">
+          <span class="seg-l">Come vuoi segnarle?</span>
+          <div class="segs">
+            <button type="button" class="seg active" data-mode="total">Totale ore</button>
+            <button type="button" class="seg" data-mode="times">Dalle – alle</button>
+          </div>
+        </div>
+        <label id="hoursBox">Ore lavorate<input id="fHours" type="text" placeholder="8 / 7-19 pausa 1" required /></label>
+        <div id="timesBox" class="wide times hidden">
+          <div id="ranges"></div>
+          <div class="row">
+            <button type="button" id="addRange" class="ghost small">+ Aggiungi fascia</button>
+            <label class="pause">Pausa (ore)<input id="fPause" type="text" placeholder="es. 1 o 30 min" value="1" /></label>
+            <span id="timesTotal" class="times-total"></span>
+          </div>
+        </div>
         <label>Ore di viaggio<input id="fTravel" type="text" inputmode="decimal" placeholder="0" /></label>
         <label class="wide">Nota<input id="fNote" type="text" placeholder="cantiere, cliente…" /></label>
         <div class="row wide">
@@ -60,7 +75,7 @@
           <span id="formMsg" class="msg"></span>
         </div>
       </form>
-      <p class="hint">Col microfono puoi dire per esempio "otto e due di viaggio" o "sette e mezza".</p>
+      <p class="hint">Col microfono puoi dire per esempio "otto e due di viaggio", "dalle 7 alle 19 con un'ora di pausa" o "dalle 7 alle 12 e dalle 13 alle 19".</p>
     </section>
 
     <section class="card">

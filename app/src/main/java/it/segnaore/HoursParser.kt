@@ -45,6 +45,9 @@ object HoursParser {
         if (t.isEmpty()) return null
 
         if (zeroWords.any { Regex("\\b$it\\b").containsMatchIn(t) }) return 0.0
+        // Orari: "7-19 pausa 1", "dalle 7 alle 12 e dalle 13 alle 19"
+        Shifts.parse(t)?.let { return it.hours }
+        if (Shifts.looksLikeRange(t)) return null
         if (Regex("\\bmezza giornata\\b").containsMatchIn(t)) return fullDayHours / 2
         if (Regex("\\bgiornata (intera|piena|completa)\\b").containsMatchIn(t) ||
             Regex("\\btutto il giorno\\b").containsMatchIn(t)
@@ -103,8 +106,8 @@ object HoursParser {
         return valid(hours)
     }
 
-    /** Risultato con ore lavorate e ore di viaggio (null = non dette). */
-    data class Parsed(val hours: Double?, val travel: Double?)
+    /** Risultato con ore lavorate, ore di viaggio (null = non dette) e orari, se detti. */
+    data class Parsed(val hours: Double?, val travel: Double?, val shifts: String? = null)
 
     enum class Command { SUMMARY, REPORT, DELETE }
 
@@ -117,16 +120,22 @@ object HoursParser {
      * "solo viaggio tre ore".
      */
     fun parseFull(input: String, fullDayHours: Double = 8.0): Parsed? {
+        val (p, work) = parseFullRaw(input, fullDayHours) ?: return null
+        val sh = work?.let { Shifts.parse(it) }
+        return if (sh != null) p.copy(shifts = sh.label()) else p
+    }
+
+    private fun parseFullRaw(input: String, fullDayHours: Double): Pair<Parsed, String?>? {
         val t = input.lowercase(Locale.ITALIAN).trim()
         val m = travelWord.find(t)
-            ?: return parse(input, fullDayHours)?.let { Parsed(it, null) }
+            ?: return parse(input, fullDayHours)?.let { Parsed(it, null) to input }
 
         val before = t.substring(0, m.range.first).trim()
         val after = t.substring(m.range.last + 1).trim()
 
         val travelAfter = if (after.isNotEmpty()) parse(after, fullDayHours) else null
         if (travelAfter != null) {
-            return Parsed(parse(before, fullDayHours), travelAfter)
+            return Parsed(parse(before, fullDayHours), travelAfter) to before
         }
 
         // Viaggio detto prima della parola chiave: cerca il punto in cui separare
@@ -143,11 +152,11 @@ object HoursParser {
         for ((endWork, startTravel) in splits) {
             val work = parse(before.substring(0, endWork), fullDayHours) ?: continue
             val travel = parse(before.substring(startTravel), fullDayHours) ?: continue
-            return Parsed(work, travel)
+            return Parsed(work, travel) to before.substring(0, endWork)
         }
         // "tre ore di viaggio" senza ore di lavoro
         val travel = parse(before, fullDayHours) ?: return null
-        return Parsed(null, travel)
+        return Parsed(null, travel) to null
     }
 
     private val numberStart = Regex(

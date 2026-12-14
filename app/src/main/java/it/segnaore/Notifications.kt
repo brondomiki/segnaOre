@@ -65,7 +65,8 @@ object Notifications {
 
     fun showRetry(context: Context, date: LocalDate, heard: String) {
         val msg = "Non ho capito \"$heard\". Dimmi le ore, per esempio \"otto\", " +
-            "\"sette e mezza\" oppure \"otto e due di viaggio\". " +
+            "\"sette e mezza\", \"otto e due di viaggio\" oppure gli orari, come " +
+            "\"dalle 7 alle 19 con un'ora di pausa\" o \"dalle 7 alle 12 e dalle 13 alle 19\". " +
             "Puoi anche dire \"riepilogo\" o \"invia report\"."
         post(context, date, listOf(heard to me(), msg to bot()), withQuickActions = true)
     }
@@ -76,7 +77,8 @@ object Notifications {
         val s = WorkCalc.summarize(
             HoursRepository.between(month.atDay(1), month.atEndOfMonth())
         )
-        val msg = "Fatto: ${HoursParser.format(entry.hours)}$travel per ${dateLabel(date)}. " +
+        val orari = entry.shifts?.let { " (${it.replace("-", " - ")})" } ?: ""
+        val msg = "Fatto: ${HoursParser.format(entry.hours)}$orari$travel per ${dateLabel(date)}. " +
             "Nel mese: ${HoursParser.format(s.worked)}, di cui ${HoursParser.formatNumber(s.overtime + s.holiday)} di straordinario."
         val messages = buildList {
             if (!heard.isNullOrBlank()) add(heard to me())

@@ -102,7 +102,9 @@ class ActionReceiver : BroadcastReceiver() {
         val existing = HoursRepository.get(date)
         val hours = parsed.hours ?: existing?.hours ?: 0.0
         val travel = parsed.travel ?: existing?.travel ?: 0.0
-        HoursRepository.save(date, hours, travel, text)
+        // orari detti ("dalle 7 alle 19 con un'ora di pausa"); se si cambiano solo le ore di viaggio restano quelli di prima
+        val shifts = parsed.shifts ?: if (parsed.hours == null) existing?.shifts else null
+        HoursRepository.save(date, hours, travel, if (parsed.shifts != null) existing?.note else text, shifts)
         syncQuietly(context)
         Notifications.showConfirmation(context, date, HoursRepository.get(date)!!, text)
     }

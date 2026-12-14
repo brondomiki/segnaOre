@@ -13,6 +13,7 @@ Puoi rispondere dalla notifica sul telefono oppure **a voce da Android Auto**, s
 - **Account online** (Supabase): le ore si sincronizzano tra telefono e sito web.
 - **Report automatico**: il 1° di ogni mese alle 7:00 arriva a brondomiki@gmail.com il PDF del mese precedente.
 - **Comandi vocali** (anche da Android Auto): "otto e due di viaggio", "riepilogo", "invia report", "cancella".
+- **Orari**: oltre al totale puoi segnare "Dalle – alle" con la pausa (es. 7-19 con 1 ora di pausa = 11 ore) o più fasce (es. 7-12 e 13-19 = 11 ore). A voce: "dalle 7 alle 19 con un'ora di pausa", "dalle 7 alle 12 e dalle 13 alle 19". Online gli orari sono salvati in testa alla nota, tra parentesi quadre.
 
 ## Sito web (Vercel)
 

@@ -60,4 +60,52 @@ class HoursParserTest {
         // Pasquetta 2026 = 6 aprile
         assertEquals(true, WorkCalc.isHoliday(java.time.LocalDate.of(2026, 4, 6)))
     }
+
+    @Test fun shifts() {
+        val cases = mapOf(
+            "7-19 pausa 1" to (11.0 to "07:00-19:00, pausa 1 h"),
+            "dalle 7 alle 19 con 1 ora di pausa" to (11.0 to "07:00-19:00, pausa 1 h"),
+            "dalle sette alle diciannove con un'ora di pausa" to (11.0 to "07:00-19:00, pausa 1 h"),
+            "7-12 e 13-19" to (11.0 to "07:00-12:00, 13:00-19:00"),
+            "dalle 7 alle 12 e dalle 13 alle 19" to (11.0 to "07:00-12:00, 13:00-19:00"),
+            "7-12, 13-19" to (11.0 to "07:00-12:00, 13:00-19:00"),
+            "7:30-12:30 13:30-17" to (8.5 to "07:30-12:30, 13:30-17:00"),
+            "dalle 8 alle 12 e dalle 1 alle 5" to (8.0 to "08:00-12:00, 13:00-17:00"),
+            "22-6" to (8.0 to "22:00-06:00"),
+            "7-19 pausa 30" to (11.5 to "07:00-19:00, pausa 30 min"),
+            "7-19 pausa mezz'ora" to (11.5 to "07:00-19:00, pausa 30 min"),
+            "7-19 pausa di un'ora e mezza" to (10.5 to "07:00-19:00, pausa 90 min"),
+            "7-19 pausa pranzo 45 minuti" to (11.25 to "07:00-19:00, pausa 45 min"),
+            "dalle 7 e mezza alle 17 pausa 1" to (8.5 to "07:30-17:00, pausa 1 h"),
+            "07:00-17:00, pausa 90 min" to (8.5 to "07:00-17:00, pausa 90 min"),
+            "dalle 8 a mezzogiorno" to (4.0 to "08:00-12:00")
+        )
+        cases.forEach { (input, exp) ->
+            val s = Shifts.parse(input)
+            assertEquals(input, exp.second, s?.label())
+            assertEquals(input, exp.first, s!!.hours, 0.001)
+            assertEquals(input, exp.first, HoursParser.parse(input)!!, 0.001)
+            // l'etichetta salvata si rilegge uguale
+            assertEquals(input, s, Shifts.parse(s.label()))
+        }
+        assertNull(Shifts.parse("7:30"))
+        assertNull(Shifts.parse("sette e mezza"))
+        assertNull(Shifts.parse("otto e due di viaggio"))
+        assertNull(HoursParser.parse("7-19 pausa"))
+    }
+
+    @Test fun shiftsWithTravel() {
+        assertEquals(
+            HoursParser.Parsed(11.0, 2.0, "07:00-19:00, pausa 1 h"),
+            HoursParser.parseFull("dalle 7 alle 19 pausa un'ora e 2 di viaggio")
+        )
+        assertEquals(
+            HoursParser.Parsed(11.0, 2.0, "07:00-12:00, 13:00-19:00"),
+            HoursParser.parseFull("7-12 e 13-19, 2 ore di viaggio")
+        )
+        assertEquals(
+            HoursParser.Parsed(11.0, null, "07:00-19:00, pausa 1 h"),
+            HoursParser.parseFull("dalle 7 alle 19 con un'ora di pausa")
+        )
+    }
 }

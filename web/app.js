@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { parseHours, parseFull, split, summarize, dayOfWeek } from "./parser.js";
+import { parseHours, parseFull, parseShifts, parsePause, shiftsFrom, split, summarize, dayOfWeek } from "./parser.js";
 
 const SUPABASE_URL = "https://ehwysdqadddelbdielfu.supabase.co";
 const SUPABASE_KEY = "sb_publishable_kHGaX6xC6znNfWGrFxmtnw_6guDWLrT";
@@ -11,7 +11,19 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = (id) => document.getElementById(id);
 
 let user = null;
-let entries = []; // { date, hours, travel_hours, note }
+let entries = []; // { date, hours, travel_hours, note, shifts }
+
+// Online gli orari stanno dentro la nota, tra parentesi quadre: "[07:00-12:00, 13:00-19:00] cantiere"
+// (come fa l'app Android), così compaiono anche nel PDF.
+function splitNote(raw) {
+  const m = raw ? /^\[([^\]]+)\]\s*([\s\S]*)$/.exec(raw) : null;
+  if (!m || !parseShifts(m[1])) return { shifts: null, note: raw };
+  return { shifts: m[1], note: m[2] || null };
+}
+function joinNote(shifts, note) {
+  if (!shifts) return note || null;
+  return note && note !== shifts ? `[${shifts}] ${note}` : `[${shifts}]`;
+}
 
 // ---------- utilità ----------
 
@@ -91,13 +103,19 @@ async function load() {
     .eq("deleted", false)
     .order("date", { ascending: false });
   if (error) return msg($("actionMsg"), error.message, "err");
-  entries = data.map((r) => ({ ...r, hours: Number(r.hours), travel_hours: Number(r.travel_hours) }));
+  entries = data.map((r) => ({ ...r, ...splitNote(r.note), hours: Number(r.hours), travel_hours: Number(r.travel_hours) }));
+  if (!load.done) {
+    // propone gli ultimi orari usati
+    load.done = true;
+    const last = entries.find((x) => x.shifts);
+    if (last && loadShifts(last.shifts)) setMode("times");
+  }
   render();
 }
 
-async function save(date, hours, travel, note) {
+async function save(date, hours, travel, note, shifts = null) {
   const { error } = await sb.from("segnaore_entries").upsert({
-    user_id: user.id, date, hours, travel_hours: travel, note: note || null,
+    user_id: user.id, date, hours, travel_hours: travel, note: joinNote(shifts, note),
     deleted: false, updated_ms: Date.now(),
   }, { onConflict: "user_id,date" });
   if (error) throw error;
@@ -125,20 +143,90 @@ async function ensureSettings() {
 
 $("fDate").value = today();
 
+// ---------- orari: "Totale ore" oppure "Dalle – alle" ----------
+
+let mode = "total";
+let ranges = [[480, 1020]]; // minuti dalla mezzanotte
+const hhmm = (m) => { m = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+const toMin = (v) => { const [h, m] = v.split(":").map(Number); return h * 60 + m; };
+
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll(".seg").forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
+  $("hoursBox").classList.toggle("hidden", m === "times");
+  $("timesBox").classList.toggle("hidden", m !== "times");
+  $("fHours").required = m !== "times";
+  if (m === "times") renderRanges();
+}
+document.querySelectorAll(".seg").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+
+function loadShifts(label) {
+  const sh = label ? parseShifts(label) : null;
+  if (!sh) return false;
+  ranges = sh.ranges.map(([a, b]) => [a % 1440, b % 1440]);
+  $("fPause").value = sh.pause === 0 ? "" : sh.pause % 60 === 0 ? String(sh.pause / 60) : `${sh.pause} min`;
+  return true;
+}
+
+function currentShifts() {
+  const p = parsePause($("fPause").value);
+  return p === null ? null : shiftsFrom(ranges, p);
+}
+
+function updateTotal() {
+  const sh = currentShifts();
+  const el = $("timesTotal");
+  el.textContent = sh ? `Totale: ${fmt(sh.hours)} ore` : (parsePause($("fPause").value) === null ? "Pausa non valida" : "Controlla gli orari");
+  el.classList.toggle("err", !sh);
+}
+
+function renderRanges() {
+  const box = $("ranges");
+  box.innerHTML = "";
+  ranges.forEach(([a, b], i) => {
+    const row = document.createElement("div");
+    row.className = "range";
+    row.innerHTML = `<span>dalle</span><input type="time" class="a" required /><span>alle</span><input type="time" class="b" required />
+      ${ranges.length > 1 ? '<button type="button" class="del" title="Togli questa fascia">✕</button>' : ""}`;
+    row.querySelector(".a").value = hhmm(a);
+    row.querySelector(".b").value = hhmm(b);
+    row.querySelector(".a").addEventListener("input", (e) => { if (e.target.value) { ranges[i][0] = toMin(e.target.value); updateTotal(); } });
+    row.querySelector(".b").addEventListener("input", (e) => { if (e.target.value) { ranges[i][1] = toMin(e.target.value); updateTotal(); } });
+    row.querySelector(".del")?.addEventListener("click", () => { ranges.splice(i, 1); renderRanges(); });
+    box.appendChild(row);
+  });
+  updateTotal();
+}
+$("addRange").addEventListener("click", () => {
+  const start = (ranges.length ? ranges[ranges.length - 1][1] : 420) + 60;
+  ranges.push([start % 1440, (start + 240) % 1440]);
+  renderRanges();
+});
+$("fPause").addEventListener("input", updateTotal);
+
 $("entryForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const hours = parseHours($("fHours").value, FULL_DAY);
   const travelText = $("fTravel").value.trim();
   const travel = travelText ? parseHours(travelText, FULL_DAY) : 0;
+  let hours, shifts = null;
+  if (mode === "times") {
+    const sh = currentShifts();
+    if (!sh) return msg($("formMsg"), "Orari o pausa non validi", "err");
+    hours = sh.hours;
+    shifts = sh.label;
+  } else {
+    hours = parseHours($("fHours").value, FULL_DAY);
+    shifts = parseShifts($("fHours").value)?.label ?? null;
+  }
   if (hours === null) return msg($("formMsg"), "Ore non valide", "err");
   if (travel === null) return msg($("formMsg"), "Ore di viaggio non valide", "err");
-  await submit($("fDate").value, hours, travel, $("fNote").value.trim());
+  await submit($("fDate").value, hours, travel, $("fNote").value.trim(), shifts);
 });
 
-async function submit(date, hours, travel, note) {
+async function submit(date, hours, travel, note, shifts = null) {
   try {
-    await save(date, hours, travel, note);
-    msg($("formMsg"), `Salvato: ${fmt(hours)} ore${travel ? ` + ${fmt(travel)} viaggio` : ""} il ${itDate(date)}`, "ok");
+    await save(date, hours, travel, note, shifts);
+    msg($("formMsg"), `Salvato: ${fmt(hours)} ore${shifts ? ` (${shifts})` : ""}${travel ? ` + ${fmt(travel)} viaggio` : ""} il ${itDate(date)}`, "ok");
     $("fHours").value = "";
     $("fTravel").value = "";
     $("fNote").value = "";
@@ -175,7 +263,8 @@ if (!Recognition) {
     const ex = entries.find((x) => x.date === date);
     const hours = parsed.hours ?? ex?.hours ?? 0;
     const travel = parsed.travel ?? ex?.travel_hours ?? 0;
-    await submit(date, hours, travel, heard);
+    const shifts = parsed.shifts ?? (parsed.hours === null ? ex?.shifts ?? null : null);
+    await submit(date, hours, travel, parsed.shifts ? ex?.note ?? null : heard, shifts);
   };
   $("micBtn").addEventListener("click", () => rec.start());
 }
@@ -233,7 +322,14 @@ function render() {
       <td>${fmt(c.fest)}</td><td>${fmt(e.travel_hours)}</td>
       <td class="note"></td>
       <td><button class="del" title="Elimina">✕</button></td>`;
-    tr.querySelector(".note").textContent = e.note ?? "";
+    const noteCell = tr.querySelector(".note");
+    if (e.shifts) {
+      const sp = document.createElement("span");
+      sp.className = "shifts";
+      sp.textContent = "🕒 " + e.shifts;
+      noteCell.append(sp, e.note ? document.createElement("br") : "");
+    }
+    if (e.note) noteCell.append(e.note);
     tr.addEventListener("click", () => edit(e));
     tr.querySelector(".del").addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -266,6 +362,7 @@ function render() {
 function edit(e) {
   $("fDate").value = e.date;
   $("fHours").value = fmt(e.hours);
+  setMode(loadShifts(e.shifts) ? "times" : "total");
   $("fTravel").value = e.travel_hours ? fmt(e.travel_hours) : "";
   $("fNote").value = e.note ?? "";
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -277,14 +374,14 @@ function edit(e) {
 $("csvBtn").addEventListener("click", () => {
   const list = [...filtered()].sort((a, b) => a.date.localeCompare(b.date));
   const n = (v) => fmt(v).replace(/\./g, "");
-  const lines = ["data;giorno;ore lavorate;ordinarie;straordinarie;festive;viaggio;nota"];
+  const lines = ["data;giorno;orari;ore lavorate;ordinarie;straordinarie;festive;viaggio;nota"];
   for (const e of list) {
     const c = split(e.date, e.hours);
-    lines.push([e.date, DAYS[dayOfWeek(e.date)], n(e.hours), n(c.ord), n(c.extra), n(c.fest), n(e.travel_hours),
+    lines.push([e.date, DAYS[dayOfWeek(e.date)], e.shifts ?? "", n(e.hours), n(c.ord), n(c.extra), n(c.fest), n(e.travel_hours),
       (e.note ?? "").replace(/[;\n]/g, " ")].join(";"));
   }
   const s = summarize(list);
-  lines.push(["TOTALE", "", n(s.worked), n(s.ord), n(s.extra), n(s.fest), n(s.travel), ""].join(";"));
+  lines.push(["TOTALE", "", "", n(s.worked), n(s.ord), n(s.extra), n(s.fest), n(s.travel), ""].join(";"));
   download(new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" }),
     `ore_${$("fromDate").value}_${$("toDate").value}.csv`);
 });
