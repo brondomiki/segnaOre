@@ -57,6 +57,8 @@ object Azioni {
 
     fun rispondi(context: Context, testo: String) {
         val prefs = Prefs(context)
+        // Sempre, anche se poi non capisco: così nell'app si vede cosa ha trascritto la voce
+        esito(context, "ho sentito \"$testo\"")
         try {
             val client = prefs.client()
             val menu = client.caricaMenu(ItChef.giornoDaPrenotare())
@@ -79,20 +81,21 @@ object Azioni {
                 return
             }
             val nuovi = Scelta.interpreta(testo, menu.piatti)
+            val avviso = Scelta.avvisoFuoriMenu(testo, menu)
             // "aggiungi ventuno": si somma a quello già ordinato
             val scelti = if (comando == Scelta.Comando.AGGIUNGI && nuovi.isNotEmpty())
                 (menu.piatti.filter { it.prenotato } + nuovi).distinct() else nuovi
             if (scelti.isEmpty()) {
-                Notifications.showInfo(
-                    context, testo,
-                    "Non ho capito. Dimmi i numeri dei piatti, per esempio \"uno, undici e ventuno\", oppure \"menu\" per riascoltarlo."
-                )
+                val msg = avviso ?: "Non ho capito. Dimmi i numeri dei piatti, per esempio \"uno, undici e ventuno\", oppure \"menu\" per riascoltarlo."
+                Notifications.showInfo(context, testo, msg)
+                esito(context, "ho sentito \"$testo\" → $msg")
                 return
             }
             val errore = client.prenota(menu, scelti)
             if (errore == null) {
                 val numeri = scelti.joinToString(", ") { it.n.toString() }
-                val msg = "Fatto! Ordinato per ${Scelta.giorno(menu.data)}: ${Scelta.elenco(scelti)}."
+                val msg = "Fatto! Ordinato per ${Scelta.giorno(menu.data)}: ${Scelta.elenco(scelti)}." +
+                    (avviso?.let { " $it" } ?: "")
                 Notifications.showInfo(
                     context, testo, msg,
                     "Se manca qualcosa di' \"aggiungi\" e il numero, per esempio \"aggiungi ventuno\"."
@@ -100,11 +103,11 @@ object Azioni {
                 esito(context, "ho sentito \"$testo\" → piatti $numeri. $msg")
             } else {
                 Notifications.showInfo(context, testo, "Il portale non ha accettato l'ordine: $errore")
-                esito(context, "ordine rifiutato: $errore")
+                esito(context, "ho sentito \"$testo\" → ordine rifiutato: $errore")
             }
         } catch (e: Exception) {
             Notifications.showInfo(context, testo, "Errore: ${e.message}")
-            esito(context, "errore: ${e.message}")
+            esito(context, "ho sentito \"$testo\" → errore: ${e.message}")
         }
     }
 }

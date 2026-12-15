@@ -60,6 +60,33 @@ class MensaTest {
         assertEquals(Scelta.Comando.AGGIUNGI, Scelta.comando("Aggiungi 21"))
     }
 
+    @Test fun numeriConVirgoleEdE() {
+        // "4, 15, 23" detto a voce: tutte le forme in cui il riconoscimento può scriverlo
+        for (t in listOf(
+            "4, 15, 23", "4,15,23", "4, 15 e 23", "4 15 e 23", "4 15 23", "4.15.23", "4,15 23",
+            "4, 15, 23.", "4 virgola 15 virgola 23", "quattro, quindici e ventitré", "quattro quindici ventitre",
+            "4 quindici e 23", "4, 15e23", "41523", "4 1523", "15:23 4"
+        )) {
+            assertEquals(t, listOf(4, 15, 23), Scelta.numeri(t, 28).sorted())
+        }
+    }
+
+    @Test fun numeriInParoleOltreIlQuaranta() {
+        assertEquals(listOf(41, 48, 55), Scelta.numeri("quarantuno, quarantotto e cinquantacinque", 60))
+    }
+
+    @Test fun numeroFuoriMenuNonVieneSpezzato() {
+        // con 20 piatti "23" non deve diventare 2 e 3: lo segnalo
+        val a = Scelta.analizza("4, 15, 23", 20)
+        assertEquals(listOf(4, 15), a.validi)
+        assertEquals(listOf(23), a.fuoriMenu)
+        assertEquals(listOf(30), Scelta.analizza("trenta", 20).fuoriMenu)
+        assertEquals(emptyList<Int>(), Scelta.analizza("4, 15, 23", 28).fuoriMenu)
+        val m = Menu(LocalDate.now(), piatti, "u", emptyMap())
+        assertEquals("Il piatto 23 non c'è: il menu di oggi ha 5 piatti.", Scelta.avvisoFuoriMenu("1 e 23", m))
+        assertEquals(null, Scelta.avvisoFuoriMenu("1 e 3", m))
+    }
+
     @Test fun nomi() {
         assertEquals(listOf(1, 4), n("fusilli al tonno, patate"))
         assertEquals(listOf(3, 4), n("fettina e patate"))

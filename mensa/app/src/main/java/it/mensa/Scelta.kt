@@ -9,16 +9,29 @@ import java.util.Locale
 object Scelta {
     enum class Comando { MENU, ORDINE, AGGIUNGI }
 
-    private val NUMERI = mapOf(
-        "uno" to 1, "un" to 1, "una" to 1, "due" to 2, "tre" to 3, "quattro" to 4, "cinque" to 5,
-        "sei" to 6, "sette" to 7, "otto" to 8, "nove" to 9, "dieci" to 10, "undici" to 11,
-        "dodici" to 12, "tredici" to 13, "quattordici" to 14, "quindici" to 15, "sedici" to 16,
-        "diciassette" to 17, "diciotto" to 18, "diciannove" to 19, "venti" to 20, "ventuno" to 21,
-        "ventidue" to 22, "ventitre" to 23, "ventiquattro" to 24, "venticinque" to 25,
-        "ventisei" to 26, "ventisette" to 27, "ventotto" to 28, "ventinove" to 29, "trenta" to 30,
-        "trentuno" to 31, "trentadue" to 32, "trentatre" to 33, "trentaquattro" to 34, "trentacinque" to 35,
-        "trentasei" to 36, "trentasette" to 37, "trentotto" to 38, "trentanove" to 39, "quaranta" to 40
-    )
+    /** Numeri in parole da 1 a 99 ("uno", "ventitre", "trentotto", ...), già senza accenti. */
+    private val NUMERI: Map<String, Int> = run {
+        val unita = listOf("", "uno", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove")
+        val base = listOf(
+            "dieci", "undici", "dodici", "tredici", "quattordici", "quindici", "sedici",
+            "diciassette", "diciotto", "diciannove"
+        )
+        val decine = listOf("venti", "trenta", "quaranta", "cinquanta", "sessanta", "settanta", "ottanta", "novanta")
+        val m = HashMap<String, Int>()
+        for (i in 1..9) m[unita[i]] = i
+        base.forEachIndexed { i, w -> m[w] = 10 + i }
+        decine.forEachIndexed { i, d ->
+            val v = 20 + 10 * i
+            m[d] = v
+            for (u in 1..9) {
+                // "ventuno", "ventotto": la vocale finale cade davanti a uno e otto
+                val w = if (u == 1 || u == 8) d.dropLast(1) + unita[u] else d + unita[u]
+                m[w] = v + u
+            }
+        }
+        m["un"] = 1; m["una"] = 1
+        m
+    }
 
     private val STOP = setOf(
         "il", "la", "lo", "i", "gli", "le", "al", "alla", "allo", "ai", "agli", "alle", "con", "di", "da",
@@ -44,25 +57,38 @@ object Scelta {
         }
     }
 
+    /** Numeri capiti: quelli validi per il menu e quelli detti ma che nel menu non ci sono. */
+    data class Numeri(val validi: List<Int>, val fuoriMenu: List<Int>)
+
     /**
      * Estrae i numeri dei piatti. Il riconoscimento vocale spesso attacca i numeri detti di fila
-     * ("uno undici ventuno" → "11121"): se un numero è più grande del menu lo divido in pezzi validi.
+     * ("uno undici ventuno" → "11121"): se un numero di tre o più cifre è più grande del menu
+     * lo divido in pezzi validi. Un numero di una o due cifre fuori dal menu ("23" con 20 piatti)
+     * non lo spezzo (diventerebbe 2 e 3, piatti mai chiesti): lo segnalo come fuori menu.
      */
-    fun numeri(testo: String, max: Int): List<Int> {
+    fun analizza(testo: String, max: Int): Numeri {
         val out = ArrayList<Int>()
+        val fuori = ArrayList<Int>()
         val t = norm(testo).replace(Regex("(\\d)([a-z])"), "$1 $2").replace(Regex("([a-z])(\\d)"), "$1 $2")
         for (w in t.split(' ').filter { it.isNotEmpty() }) {
             val parola = NUMERI[w]
             when {
-                parola != null -> out += parola
+                parola != null -> if (parola <= max) out += parola else fuori += parola
                 w.all { it.isDigit() } -> {
-                    val n = w.toIntOrNull()
-                    if (n != null && n in 1..max) out += n else dividi(w, max)?.let { out += it }
+                    val n = w.trimStart('0').toIntOrNull()
+                    when {
+                        n == null -> Unit
+                        n in 1..max -> out += n
+                        w.length <= 2 -> fuori += n
+                        else -> dividi(w, max)?.let { out += it } ?: fuori.add(n)
+                    }
                 }
             }
         }
-        return out.filter { it in 1..max }.distinct()
+        return Numeri(out.filter { it in 1..max }.distinct(), fuori.distinct())
     }
+
+    fun numeri(testo: String, max: Int): List<Int> = analizza(testo, max).validi
 
     /**
      * Divide un numero attaccato in numeri di piatti validi (1..[max]).
@@ -110,6 +136,14 @@ object Scelta {
             if (best != null && bestScore >= 0.5 && best !in scelti) scelti += best
         }
         return scelti
+    }
+
+    /** "Il piatto 23 non c'è: il menu di oggi ha 20 piatti." oppure null se i numeri detti sono tutti nel menu. */
+    fun avvisoFuoriMenu(testo: String, menu: Menu): String? {
+        val fuori = analizza(testo, menu.piatti.size).fuoriMenu
+        if (fuori.isEmpty()) return null
+        val chi = if (fuori.size == 1) "Il piatto ${fuori[0]} non c'è" else "I piatti ${fuori.joinToString(", ")} non ci sono"
+        return "$chi: il menu di ${giorno(menu.data)} ha ${menu.piatti.size} piatti."
     }
 
     val CATEGORIE = linkedMapOf(
