@@ -29,7 +29,7 @@ Per pubblicarlo: vercel.com → Add New → Project → importa `brondomiki/segn
 
 ## Come funziona
 
-- **Promemoria**: arriva all'orario scelto (default 18:00, da lunedì a venerdì). Se hai già segnato le ore della giornata non arriva (puoi disattivare questa opzione).
+- **Promemoria**: arriva all'orario scelto (default 18:00, da lunedì a venerdì), esclusi i giorni festivi nazionali (Pasquetta e, dal 2026, San Francesco compresi). Se hai già segnato le ore della giornata non arriva (puoi disattivare questa opzione).
 - **Notifica**: ha tre pulsanti: *Rispondi* (scrivi o detta), un pulsante rapido con la giornata piena (es. "8 ore") e *Più tardi* (te lo richiede dopo 30 minuti).
 - **Android Auto**: la notifica è in formato "messaggio". In auto l'assistente la legge ("SegnaOre: quante ore hai lavorato oggi?"), tu dici *"Rispondi"* e poi il numero di ore. L'app conferma a voce ("Fatto: 8 ore segnate per oggi") oppure ti chiede di ripetere se non ha capito.
 - **Cosa puoi dire**: "otto", "8 ore", "sette e mezza", "otto e un quarto", "sette e tre quarti", "7 e 45", "sette ore e trenta minuti", "mezz'ora", "mezza giornata", "giornata intera", "ferie", "zero".

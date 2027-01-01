@@ -15,6 +15,8 @@ class ReminderReceiver : BroadcastReceiver() {
 
         if (intent.action == ReminderScheduler.ACTION_DAILY) {
             ReminderScheduler.scheduleNext(context)
+            // sveglia programmata prima del festivo (es. da una versione precedente) o arrivata in ritardo
+            if (WorkCalc.isHoliday(date)) return
             if (prefs.skipIfLogged && HoursRepository.get(date) != null) return
         }
         Notifications.showReminder(context, date)
