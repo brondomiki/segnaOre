@@ -41,15 +41,15 @@ object ReminderScheduler {
         return context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     }
 
+    /** Prossimo orario utile tra i giorni scelti, saltando i festivi nazionali. */
     fun nextTrigger(
         now: ZonedDateTime, hour: Int, minute: Int, days: Set<DayOfWeek>
     ): ZonedDateTime {
         val today = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
-        for (offset in 0..7L) {
-            val candidate = today.plusDays(offset)
-            if (candidate.isAfter(now) && candidate.dayOfWeek in days) return candidate
+        // con un solo giorno scelto i festivi possono saltare più settimane di fila (es. venerdì 25/12 e 1/1)
+        return generateSequence(today) { it.plusDays(1) }.first {
+            it.isAfter(now) && it.dayOfWeek in days && !WorkCalc.isHoliday(it.toLocalDate())
         }
-        return today.plusDays(1)
     }
 
     private fun setAlarm(am: AlarmManager, atMillis: Long, pi: PendingIntent) {

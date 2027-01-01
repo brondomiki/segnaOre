@@ -49,8 +49,15 @@ object WorkCalc {
         return LocalDate.of(y, month, day)
     }
 
-    fun isHoliday(date: LocalDate): Boolean =
-        MonthDay.from(date) in fixedHolidays || date == easterSunday(date.year).plusDays(1)
+    private val sanFrancesco = MonthDay.of(10, 4)
+
+    /** Festivi nazionali italiani, compresi Pasqua, Pasquetta e (dal 2026, legge 151/2025) San Francesco. */
+    fun isHoliday(date: LocalDate): Boolean {
+        val day = MonthDay.from(date)
+        if (day in fixedHolidays || (day == sanFrancesco && date.year >= 2026)) return true
+        val easter = easterSunday(date.year)
+        return date == easter || date == easter.plusDays(1)
+    }
 
     fun split(date: LocalDate, hours: Double): Split = when {
         date.dayOfWeek == DayOfWeek.SUNDAY || isHoliday(date) -> Split(0.0, 0.0, hours)

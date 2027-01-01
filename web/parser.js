@@ -235,6 +235,7 @@ function easterSunday(y) {
 export function isHoliday(date) {
   const md = date.slice(5);
   if (["01-01", "01-06", "04-25", "05-01", "06-02", "08-15", "11-01", "12-08", "12-25", "12-26"].includes(md)) return true;
+  if (md === "10-04" && date >= "2026") return true; // San Francesco, dal 2026 (legge 151/2025)
   const e = easterSunday(Number(date.slice(0, 4)));
   e.setUTCDate(e.getUTCDate() + 1);
   return e.toISOString().slice(0, 10) === date;

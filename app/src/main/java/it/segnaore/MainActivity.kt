@@ -1106,6 +1106,12 @@ fun ReminderCard(prefs: Prefs, requestNotifications: () -> Unit, requestExactAla
                 }
             }
 
+            Text(
+                "Nei giorni festivi nazionali il promemoria non arriva.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             OutlinedTextField(
                 value = fullDay,
                 onValueChange = {
